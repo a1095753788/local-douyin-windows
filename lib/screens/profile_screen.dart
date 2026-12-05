@@ -99,6 +99,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 await player.setHwdecMode(m);
               },
             ),
+            _SwitchRow(
+              label: '兼容渲染（推荐）',
+              hint: '关掉显卡那套共享纹理，改由 CPU 拷贝画面。'
+                  '如果播着播着会突然闪退，就保持开启；'
+                  '如果画面卡顿、CPU 吃不住，可以关掉试试。改完会重开当前视频。',
+              value: settings.softwareVideo,
+              onChanged: (v) async {
+                await settings.setSoftwareVideo(v);
+                await player.setSoftwareVideo(v);
+              },
+            ),
             _SegmentedRow<CompletionBehavior>(
               label: '播完一条之后',
               hint: '手机版是死循环重播同一条，这里默认接着看下一条。',

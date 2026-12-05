@@ -12,7 +12,7 @@
 
 #define AppName        "本地抖音"
 #define AppNameEn      "LocalDouyin"
-#define AppVersion     "1.0.0"
+#define AppVersion     "1.0.1"
 #define AppPublisher   "本地抖音"
 #define AppExeName     "local_douyin_win.exe"
 #define AppId          "{{8F3A2C41-5D7B-4E92-A6C8-3B1D9F2E7A54}"

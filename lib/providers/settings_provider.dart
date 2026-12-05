@@ -8,6 +8,18 @@ class SettingsProvider extends ChangeNotifier {
   SharedPreferences? _prefs;
 
   HwdecMode _hwdecMode = HwdecMode.auto;
+
+  /// 视频渲染走「兼容模式」（软件渲染）
+  ///
+  /// media_kit 默认用 ANGLE + D3D11 共享纹理出画面。每换一条分辨率不同的
+  /// 视频，它就要销毁旧的 ANGLE 表面、重建一套新的。在部分显卡 / 驱动上
+  /// 这套「销毁 → 重建」会随机把进程 abort 掉（异常码 0xc0000409，
+  /// 错误模块 flutter_windows.dll，堆栈落在 abort()），表现就是
+  /// 「播着播着突然闪退」。
+  ///
+  /// 打开兼容模式后不走 ANGLE，改由 CPU 把每一帧拷进 Flutter 纹理，
+  /// 稳定但更吃 CPU。默认开启——崩一次比费点 CPU 严重得多。
+  bool _softwareVideo = true;
   CompletionBehavior _completionBehavior = CompletionBehavior.nextVideo;
   bool _pauseOnBlur = true;
   bool _pauseOnPageChange = true;
@@ -28,6 +40,7 @@ class SettingsProvider extends ChangeNotifier {
   bool _watchEnabled = true;
 
   HwdecMode get hwdecMode => _hwdecMode;
+  bool get softwareVideo => _softwareVideo;
   CompletionBehavior get completionBehavior => _completionBehavior;
   bool get pauseOnBlur => _pauseOnBlur;
   bool get pauseOnPageChange => _pauseOnPageChange;
@@ -63,6 +76,7 @@ class SettingsProvider extends ChangeNotifier {
     );
     _pauseOnBlur = p.getBool('pauseOnBlur') ?? true;
     _pauseOnPageChange = p.getBool('pauseOnPageChange') ?? true;
+    _softwareVideo = p.getBool('softwareVideo') ?? true;
     _defaultSpeed = p.getDouble('defaultSpeed') ?? 1.0;
     _volume = p.getDouble('volume') ?? 1.0;
 
@@ -98,6 +112,11 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> setHwdecMode(HwdecMode v) => _set('hwdec', () async {
     _hwdecMode = v;
     return _prefs?.setString('hwdec', v.name) ?? Future.value(false);
+  });
+
+  Future<void> setSoftwareVideo(bool v) => _set('softwareVideo', () async {
+    _softwareVideo = v;
+    return _prefs?.setBool('softwareVideo', v) ?? Future.value(false);
   });
 
   Future<void> setCompletionBehavior(CompletionBehavior v) =>

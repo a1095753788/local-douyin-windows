@@ -1,7 +1,7 @@
 name: local_douyin_win
 description: "本地抖音 · Windows 桌面版 —— 用抖音的方式刷本地视频"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.13.7

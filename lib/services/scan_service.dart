@@ -682,42 +682,81 @@ class ScanService {
     AppLog.w('thumb', '待生成 ${list.length} 条');
     if (list.isEmpty) return 0;
 
-    final tasks = <({String video, String output, int durationMs})>[];
-    for (final v in list) {
-      tasks.add((
-        video: v.path,
-        output: AppPaths.thumbPathFor(v.id, thumbDir),
-        durationMs: v.duration ?? 0,
-      ));
-    }
-
-    final concurrency = _defaultConcurrency();
-    final ok = await FfmpegService.thumbnailBatch(
-      tasks,
-      concurrency: concurrency,
-      onProgress: onProgress,
-      isCancelled: isCancelled,
-    );
-
-    AppLog.w('thumb', 'ffmpeg 成功 $ok / ${tasks.length}');
-    // 把成功的路径写回库
+    // 第 1 步：认领磁盘上已经有的
     //
-    // 原来是逐条 File.existsSync() + 逐条 UPDATE：2 万条要 2 万次同步 IO
-    // 和 2 万次隐式事务，能卡好几分钟。改成 64 个一批并发检查 + 一次事务写回。
-    const checkBatch = 64;
-    final okMap = <String, String>{};
+    // 缩略图文件名就是 `<视频id>.jpg`，文件在就不用再跑一遍 ffmpeg。
+    // 以前是整批跑完才一次性落库，中途关掉就全白干——2 万多张要跑几小时，
+    // 一重启又从头开始，永远跑不完。
+    const checkBatch = 128;
+    final pending =
+        <({String id, String video, String output, int durationMs})>[];
+    final owned = <String, String>{};
     for (var i = 0; i < list.length; i += checkBatch) {
       final end = (i + checkBatch).clamp(0, list.length);
-      final slice = tasks.sublist(i, end);
-      final exists = await Future.wait(
-        slice.map((t) => File(t.output).exists()),
-      );
+      final slice = list.sublist(i, end);
+      final paths = <String>[
+        for (final v in slice) AppPaths.thumbPathFor(v.id, thumbDir),
+      ];
+      final exists = await Future.wait(paths.map((p) => File(p).exists()));
       for (var j = 0; j < slice.length; j++) {
-        if (exists[j]) okMap[list[i + j].id] = slice[j].output;
+        if (exists[j]) {
+          owned[slice[j].id] = paths[j];
+        } else {
+          pending.add((
+            id: slice[j].id,
+            video: slice[j].path,
+            output: paths[j],
+            durationMs: slice[j].duration ?? 0,
+          ));
+        }
       }
     }
-    await _videos.updateThumbnailBatch(okMap);
-    return ok;
+    if (owned.isNotEmpty) {
+      await _videos.updateThumbnailBatch(owned);
+      AppLog.w('thumb', '磁盘上已有 ${owned.length} 条，直接认领');
+    }
+    if (pending.isEmpty) return owned.length;
+
+    // 第 2 步：剩下的分批跑，每批跑完就落库
+    //
+    // 400 一批，而不是一口气两万多张。中途退出最多丢 400 张。
+    const flushEvery = 400;
+    final concurrency = _defaultConcurrency();
+    var done = 0;
+    for (var i = 0; i < pending.length; i += flushEvery) {
+      if (isCancelled?.call() ?? false) break;
+      final end = (i + flushEvery).clamp(0, pending.length);
+      final part = pending.sublist(i, end);
+      final base = done;
+
+      await FfmpegService.thumbnailBatch(
+        <({String video, String output, int durationMs})>[
+          for (final t in part)
+            (video: t.video, output: t.output, durationMs: t.durationMs),
+        ],
+        concurrency: concurrency,
+        onProgress: (d, _) => onProgress?.call(base + d, pending.length),
+        isCancelled: isCancelled,
+      );
+
+      // 只记真的写出文件的（ffmpeg 对坏文件会失败）
+      final exists = await Future.wait(
+        part.map((t) => File(t.output).exists()),
+      );
+      final okMap = <String, String>{};
+      for (var j = 0; j < part.length; j++) {
+        if (exists[j]) okMap[part[j].id] = part[j].output;
+      }
+      if (okMap.isNotEmpty) {
+        // 一次事务写回，别一条一条 UPDATE
+        await _videos.updateThumbnailBatch(okMap);
+        owned.addAll(okMap);
+      }
+
+      done = end;
+      onProgress?.call(done, pending.length);
+    }
+    return owned.length;
   }
 
   /// 请求服务器删除一条网络视频（服务端会移到自己的回收站）。

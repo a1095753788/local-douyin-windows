@@ -74,19 +74,7 @@ class _VideoStageState extends State<VideoStage> {
   @override
   Widget build(BuildContext context) {
     final v = widget.video;
-
-    if (v == null) {
-      return const ColoredBox(
-        color: Colors.black,
-        child: EmptyState(
-          icon: Icons.video_library_outlined,
-          title: '还没有可播放的视频',
-          subtitle: '先去「文件夹」里添加一个目录，会自动扫描里面的视频',
-        ),
-      );
-    }
-
-    final thumb = widget.showThumbnail ? _buildThumb(v) : null;
+    final thumb = (v != null && widget.showThumbnail) ? _buildThumb(v) : null;
 
     return ColoredBox(
       color: Colors.black,
@@ -105,6 +93,16 @@ class _VideoStageState extends State<VideoStage> {
               ),
 
             // 2) 画面
+            //
+            // 这一层**永远挂着**，哪怕当前没有视频。
+            //
+            // media_kit 的 Video 组件一被卸载，它背后的 ANGLE 表面和
+            // D3D11 纹理就跟着销毁；下次再挂上去又要重新建一套。在部分
+            // 显卡 / 驱动上，这套「销毁 → 重建」会直接把进程 abort
+            // （异常码 0xc0000409，错误模块 flutter_windows.dll，
+            //  堆栈落在 abort()）。
+            //
+            // 所以宁可让它常驻，没有视频时用第 8 层的空状态盖住。
             if (widget.controller != null)
               Video(
                 controller: widget.controller!,
@@ -159,6 +157,22 @@ class _VideoStageState extends State<VideoStage> {
                 child: FadeControls(
                   visible: widget.controlsVisible,
                   child: widget.bottomOverlay!,
+                ),
+              ),
+
+            // 8) 空状态
+            //
+            // 盖在最上层，而不是「替换整棵树」—— 第 2 层的 Video 必须常驻，
+            // 卸载它会销毁 ANGLE 表面，重挂时再建一套，部分显卡上会崩。
+            if (v == null)
+              const Positioned.fill(
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: EmptyState(
+                    icon: Icons.video_library_outlined,
+                    title: '还没有可播放的视频',
+                    subtitle: '先去「文件夹」里添加一个目录，会自动扫描里面的视频',
+                  ),
                 ),
               ),
           ],

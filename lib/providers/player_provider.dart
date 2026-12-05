@@ -50,6 +50,13 @@ class PlayerProvider extends ChangeNotifier {
   HwdecMode _mode = HwdecMode.auto;
   CompletionBehavior _completion = CompletionBehavior.nextVideo;
 
+  /// 是否走兼容模式（软件渲染，不用 ANGLE / D3D11 共享纹理）
+  ///
+  /// media_kit 每换一条分辨率不同的视频，就要销毁旧 ANGLE 表面再建一套。
+  /// 在部分显卡 / 驱动上这套操作会随机把进程 abort（0xc0000409），
+  /// 表现就是「播着播着突然闪退」。关掉硬件加速就绕开这条路。
+  bool _softwareVideo = true;
+
   // 播放计数
   int _sessionPlayedMs = 0;
   DateTime? _playStart;
@@ -98,9 +105,11 @@ class PlayerProvider extends ChangeNotifier {
     CompletionBehavior completion = CompletionBehavior.nextVideo,
     double speed = 1.0,
     double volume = 1.0,
+    bool softwareVideo = true,
   }) async {
     _mode = mode;
     _completion = completion;
+    _softwareVideo = softwareVideo;
     // 老版本存下来的倍速可能超出当前档位范围，先夹一下再用
     _speed = speed.clamp(AppConstants.speedMin, AppConstants.speedMax);
     _volume = volume;
@@ -115,7 +124,12 @@ class PlayerProvider extends ChangeNotifier {
     );
     _controller = VideoController(
       _player!,
-      configuration: VideoControllerConfiguration(hwdec: _mode.mpvValue),
+      configuration: VideoControllerConfiguration(
+        hwdec: _mode.mpvValue,
+        // false = 走 CPU 拷贝到 Flutter 纹理，不用 ANGLE/D3D11 表面。
+        // 稳，但每帧多一次内存拷贝。
+        enableHardwareAcceleration: !_softwareVideo,
+      ),
     );
 
     _bind();
@@ -513,6 +527,24 @@ class PlayerProvider extends ChangeNotifier {
     await _createPlayer();
     if (v != null) {
       await open(v);
+    }
+  }
+
+  /// 切换渲染方式（ANGLE 只能在创建时决定，必须重建 Player）
+  Future<void> setSoftwareVideo(bool v) async {
+    if (_softwareVideo == v) return;
+    final cur = _current;
+    final pos = _position;
+    final wasPlaying = _playing;
+    _softwareVideo = v;
+    await _createPlayer();
+    if (cur != null) {
+      await open(cur, autoPlay: wasPlaying);
+      if (pos > Duration.zero) {
+        try {
+          await _player?.seek(pos);
+        } catch (_) {}
+      }
     }
   }
 

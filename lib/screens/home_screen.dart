@@ -208,40 +208,38 @@ class HomeScreen extends StatelessWidget {
             onMore: () => _showMoreMenu(context, v),
           );
 
-    final Widget feedArea;
-
-    if (immersive) {
-      // 全屏：只剩画面 + 会自己藏起来的控制层
-      feedArea = AutoHide(
-        enabled: true,
-        // 暂停时强制显示——用户按了暂停，多半正要操作
-        forceShow: !player.playing,
-        builder: (context, visible) {
-          return Stack(
-            children: <Widget>[
-              buildVideoLayer(visible),
-              if (v != null)
-                Positioned(
-                  right: 12,
-                  bottom: 168,
-                  child: FadeControls(visible: visible, child: sideBarContent),
-                ),
-              if (favTab && length == 0) _emptyFavorites,
-            ],
-          );
-        },
-      );
-    } else {
-      feedArea = Stack(
-        children: <Widget>[
-          buildVideoLayer(true),
-          topBar,
-          if (v != null)
-            Positioned(right: 12, bottom: 168, child: sideBarContent),
-          if (favTab && length == 0) _emptyFavorites,
-        ],
-      );
-    }
+    // 全屏与否只改「怎么显示」，不改「树形结构」。
+    //
+    // 以前这里是 if (immersive) AutoHide(...) else Stack(...) 两个分支：
+    // 一进全屏，Expanded 下面挂的组件类型就变了，整棵画面层被卸载重挂。
+    // 而 media_kit 的 Video 组件一卸载，背后的 ANGLE 表面和 D3D11 纹理
+    // 就销毁，重挂时再建一套；在部分显卡 / 驱动上这一套「销毁 → 重建」
+    // 会直接把进程 abort（0xc0000409 / flutter_windows.dll / abort()）。
+    //
+    // 现在统一套一层 AutoHide：非全屏时 enabled:false，等于空转。
+    final Widget feedArea = AutoHide(
+      enabled: immersive,
+      // 暂停时强制显示——用户按了暂停，多半正要操作
+      forceShow: immersive && !player.playing,
+      builder: (context, visible) {
+        final showControls = immersive ? visible : true;
+        return Stack(
+          children: <Widget>[
+            buildVideoLayer(showControls),
+            if (!immersive) topBar,
+            if (v != null)
+              Positioned(
+                right: 12,
+                bottom: 168,
+                child: immersive
+                    ? FadeControls(visible: visible, child: sideBarContent)
+                    : sideBarContent,
+              ),
+            if (favTab && length == 0) _emptyFavorites,
+          ],
+        );
+      },
+    );
 
     return Row(
       children: <Widget>[

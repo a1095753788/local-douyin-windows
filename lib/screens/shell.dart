@@ -91,6 +91,7 @@ class _AppShellState extends State<AppShell> with WindowListener {
         completion: settings.completionBehavior,
         speed: settings.defaultSpeed,
         volume: settings.volume,
+        softwareVideo: settings.softwareVideo,
       );
 
       player.onAutoNext = () => _goNext();
